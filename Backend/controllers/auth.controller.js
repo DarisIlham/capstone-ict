@@ -32,6 +32,7 @@ import { isValidEmail, normalizeEmail, safeErrorMessage, validatePassword } from
 import { auditLog } from "../services/auditLogService.js";
 import { revokeToken } from "../services/tokenRevocationService.js";
 import { issueLoginToken } from "../services/authTokenService.js";
+import { clearAuthCookies, setAuthCookies } from "../utils/authCookies.js";
 
 const verifyCaptcha = async (captchaToken) => {
   if (!captchaToken) {
@@ -516,10 +517,7 @@ export const requestLoginOtp = async (req, res) => {
     if (mailError) {
       return res.status(502).json({
         success: false,
-        message:
-          mailError.message && mailError.message.includes("SMTP")
-            ? mailError.message
-            : "Gagal mengirim email OTP. Periksa konfigurasi SMTP server. (SMTP_USER dan SMTP_PASS harus Gmail App Password 16 karakter tanpa spasi)",
+        message: "Unable to send login code. Please try again later.",
       });
     }
 
@@ -535,9 +533,7 @@ export const requestLoginOtp = async (req, res) => {
     console.error("Request OTP error:", error.message);
     res.status(error.status || 500).json({
       success: false,
-      message: error.message?.includes("SMTP")
-        ? error.message
-        : safeErrorMessage(error, "An error occurred while requesting OTP"),
+      message: safeErrorMessage(error, "Unable to send login code. Please try again later."),
     });
   }
 };
@@ -549,6 +545,11 @@ export const requestLoginOtp = async (req, res) => {
  * POST /api/auth/password/request-link { email }
  */
 export const requestPasswordResetLink = async (req, res) => {
+  const genericResponse = {
+    success: true,
+    message: "If the email is registered, a reset link has been sent.",
+  };
+
   try {
     const email = normalizeEmail(req.body?.email);
     if (!email) {
@@ -575,7 +576,7 @@ export const requestPasswordResetLink = async (req, res) => {
 
     const result = await pool.query("SELECT * FROM users WHERE email = $1 LIMIT 1", [email]);
     if (!result || !result.rows || result.rows.length === 0) {
-      return res.status(404).json({ success: false, message: "Email tidak terdaftar" });
+      return res.status(200).json(genericResponse);
     }
     const row = result.rows[0];
 
@@ -593,10 +594,7 @@ export const requestPasswordResetLink = async (req, res) => {
       });
     } catch (error) {
       console.error("Reset link email failed:", error.message);
-      return res.status(502).json({
-        success: false,
-        message: "Gagal mengirim email reset. Periksa konfigurasi SMTP server.",
-      });
+      return res.status(200).json(genericResponse);
     }
 
     auditLog({
@@ -606,11 +604,7 @@ export const requestPasswordResetLink = async (req, res) => {
       ip: req.ip,
     });
 
-    res.status(200).json({
-      success: true,
-      message: `Link reset telah dikirim ke ${maskEmail(row.email)}`,
-      email: maskEmail(row.email),
-    });
+    res.status(200).json(genericResponse);
   } catch (error) {
     console.error("Request reset link error:", error.message);
     res.status(error.status || 500).json({
@@ -726,7 +720,8 @@ async function issueLoginSuccess(res, userId, rememberMe, extra = {}, { notifyLo
     });
     return res.status(issued.error.status).json({ success: false, message: issued.error.message });
   }
-  const { row, token } = issued;
+  const { row, token, csrfToken, expiresAt, rememberMe: persistentSession } = issued;
+  setAuthCookies(res, { token, csrfToken, expiresAt, rememberMe: persistentSession });
 
   auditLog({
     action: "auth.login",
@@ -756,8 +751,8 @@ async function issueLoginSuccess(res, userId, rememberMe, extra = {}, { notifyLo
   return res.status(200).json({
     success: true,
     message: "Login successful",
-    token,
     user: publicUser(row),
+    expiresAt,
     ...extra,
   });
 }
@@ -766,9 +761,11 @@ export const logout = async (req, res) => {
   try {
     await revokeToken(req.authToken, req.authClaims?.exp);
     removePresence(req.user?.id);
+    clearAuthCookies(res);
     return res.json({ success: true, message: "Logout successful" });
   } catch (error) {
     console.error("Logout revocation error:", error.message);
+    clearAuthCookies(res);
     return res.status(503).json({
       success: false,
       message: "Sesi belum berhasil dicabut. Silakan coba logout kembali.",

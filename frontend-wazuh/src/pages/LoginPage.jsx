@@ -338,7 +338,7 @@ const LoginPage = () => {
         return;
       }
 
-      login(data.token, data.user, rememberMe);
+      login(data.user, data.expiresAt);
 
       setNotification({
         show: true,
@@ -435,8 +435,8 @@ const LoginPage = () => {
         const res = await fetch(`${API_BASE_URL}/api/auth/login/approval/${approvalId}`);
         const data = await res.json().catch(() => ({}));
         if (cancelled) return;
-        if (data.token) {
-          login(data.token, data.user, rememberMe);
+        if (data.user) {
+          login(data.user, data.expiresAt);
           setNotification({
             show: true,
             message: "Admin menyetujui login! Redirecting to dashboard...",
@@ -472,7 +472,7 @@ const LoginPage = () => {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [step, approvalId, login, navigate, rememberMe]);
+  }, [step, approvalId, login, navigate]);
 
   useEffect(() => {
     if (notification.show) {
@@ -746,7 +746,7 @@ const LoginPage = () => {
             </div>
             <h2 className="text-[clamp(15px,4.4vw,17px)] font-bold text-[var(--soc-text-primary)] mt-3">Menunggu persetujuan admin</h2>
             <p className="text-[clamp(11px,3.4vw,13px)] text-[var(--soc-text-muted)] mt-1">
-              Di luar jam kerja (19:00–05:00 WIB) atau akhir pekan, login membutuhkan persetujuan admin via Telegram.
+              Di luar jam kerja (07:30–16:30 WIB) atau akhir pekan, login membutuhkan persetujuan admin via Telegram.
             </p>
           </div>
 

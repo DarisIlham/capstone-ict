@@ -101,7 +101,6 @@ export default function Alert() {
     try {
       const feedBasePath = import.meta.env.BASE_URL.replace(/\/$/, "");
       const feedApiBase = `${window.location.origin}${feedBasePath}`;
-      const feedToken = localStorage.getItem("token") || sessionStorage.getItem("token");
       const feedRange = rangeSnapshotRef.current || (filterMode === "custom"
         ? getIsoDateRange(normalizeDateRange(customDateRange))
         : rangeKeyToDateRange(rangeKey));
@@ -118,7 +117,7 @@ export default function Alert() {
       if (agentFilter !== "all") feedParams.set("agent", agentFilter);
       if (userFilter !== "all") feedParams.set("user", userFilter);
       const feedResponse = await fetch(`${feedApiBase}/api/alerts/feed?${feedParams.toString()}`, {
-        headers: { Authorization: `Bearer ${feedToken}` },
+        credentials: "include",
       });
       const feedBody = await feedResponse.json();
       if (!feedResponse.ok) throw new Error(feedBody?.message || `Alerts returned ${feedResponse.status}`);
@@ -134,7 +133,6 @@ export default function Alert() {
 
       const APP_BASE_PATH = import.meta.env.BASE_URL.replace(/\/$/, "");
       const API_BASE = `${window.location.origin}${APP_BASE_PATH}`;
-      const token = localStorage.getItem("token") || sessionStorage.getItem("token");
       const currentRange =
         filterMode === "custom"
           ? getIsoDateRange(normalizeDateRange(customDateRange))
@@ -156,9 +154,7 @@ export default function Alert() {
         const query = new URLSearchParams({ start: wStart, end: wEnd, focus: "logs", ...params });
         return `${path}?${query.toString()}`;
       };
-      const fetchAlertSource = (url) => fetch(url, {
-        headers: { Authorization: `Bearer ${token}` },
-      }).then(async (response) => {
+      const fetchAlertSource = (url) => fetch(url).then(async (response) => {
         if (!response.ok) throw new Error(`Alert source returned ${response.status}`);
         return response.json();
       });

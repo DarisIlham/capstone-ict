@@ -1,24 +1,13 @@
 // Interceptor fetch global untuk endpoint /api milik aplikasi.
-// Menambahkan header Authorization (JWT) ke semua request data, dan
-// mengarahkan ke halaman login bila backend membalas 401 (sesi tidak valid).
+// Mengirim cookie sesi dan header CSRF, lalu mengarahkan ke halaman login
+// bila backend membalas 401 (sesi tidak valid).
 //
 // Dipasang sekali di main.jsx. Endpoint /api/auth/* dikecualikan dari
 // redirect agar kegagalan login/OTP (401) tetap ditampilkan di form.
 
-import { getAuthToken, LOGIN_PATH } from "../config/Api";
+import { getCsrfToken, LOGIN_PATH } from "../config/Api";
 
 const AUTH_PATH_PREFIX = "/api/auth/";
-
-function clearAuthStorage() {
-  try {
-    localStorage.removeItem("token");
-    localStorage.removeItem("user");
-    sessionStorage.removeItem("token");
-    sessionStorage.removeItem("user");
-  } catch {
-    // abaikan
-  }
-}
 
 function shouldHandle(url) {
   if (typeof window === "undefined") return null;
@@ -50,14 +39,16 @@ export function installAuthFetchInterceptor() {
       return originalFetch(input, init);
     }
 
-    const token = getAuthToken();
     const headers = new Headers(init.headers || input?.headers || undefined);
-    if (token) headers.set("Authorization", `Bearer ${token}`);
+    const method = String(init.method || input?.method || "GET").toUpperCase();
+    if (!["GET", "HEAD", "OPTIONS"].includes(method)) {
+      const csrfToken = getCsrfToken();
+      if (csrfToken) headers.set("X-CSRF-Token", csrfToken);
+    }
 
-    return originalFetch(input, { ...init, headers }).then((response) => {
+    return originalFetch(input, { ...init, headers, credentials: "include" }).then((response) => {
       const isAuthEndpoint = parsed.pathname.includes(AUTH_PATH_PREFIX);
       if (response.status === 401 && !isAuthEndpoint) {
-        clearAuthStorage();
         if (window.location.pathname !== LOGIN_PATH) {
           window.location.replace(LOGIN_PATH);
         }

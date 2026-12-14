@@ -23,7 +23,7 @@ import {
   ChevronDown,
 } from "lucide-react";
 import { useAuth } from "../hooks/useAuth";
-import { API_BASE_URL, getAuthToken } from "../config/Api";
+import { API_BASE_URL } from "../config/Api";
 import { isDemoMode, setDemoMode } from "../utils/demoMode";
 import { useAlarms } from "../context/AlarmContext";
 import { useTheme } from "../hooks/useTheme";
@@ -252,13 +252,7 @@ export default function AppLayout({ children }) {
   const confirmLogout = async () => {
     setShowLogoutConfirm(false);
     try {
-      const token = getAuthToken();
-      if (token) {
-        await fetch(`${API_BASE_URL}/api/auth/logout`, {
-          method: "POST",
-          headers: { Authorization: `Bearer ${token}` },
-        });
-      }
+      await fetch(`${API_BASE_URL}/api/auth/logout`, { method: "POST" });
     } catch {
       // Always clear local credentials even if the server cannot be reached.
     } finally {
@@ -273,11 +267,8 @@ export default function AppLayout({ children }) {
     if (!user) return undefined;
     const touch = () => {
       try {
-        const token = getAuthToken();
-        if (!token) return;
         void fetch(`${API_BASE_URL}/api/auth/presence/touch`, {
           method: "POST",
-          headers: { Authorization: `Bearer ${token}` },
         }).catch(() => {});
       } catch {
         /* abaikan */

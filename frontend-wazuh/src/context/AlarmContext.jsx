@@ -111,10 +111,9 @@ const useAlarmSound = () => {
 };
 
 // ── Pengambilan alert critical dari semua sumber ────────────────────────────
-const fetchCriticalFeed = async ({ base, token, start, end, signal }) => {
-  const headers = { Authorization: `Bearer ${token}` };
+const fetchCriticalFeed = async ({ base, start, end, signal }) => {
   const get = async (url) => {
-    const res = await fetch(url, { headers, signal });
+    const res = await fetch(url, { signal });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return res.json();
   };
@@ -339,15 +338,12 @@ export const AlarmProvider = ({ children }) => {
     const controller = new AbortController();
 
     const check = async () => {
-      const token = localStorage.getItem("token") || sessionStorage.getItem("token");
-      if (!token) return;
       const end = new Date();
       const start = new Date(end.getTime() - 24 * 60 * 60 * 1000);
       try {
         const base = `${window.location.origin}${import.meta.env.BASE_URL.replace(/\/$/, "")}`;
         const alerts = await fetchCriticalFeed({
           base,
-          token,
           start: start.toISOString(),
           end: end.toISOString(),
           signal: controller.signal,

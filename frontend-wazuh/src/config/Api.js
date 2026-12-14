@@ -13,27 +13,32 @@ export const API_BASE_URL = `${window.location.origin}${APP_BASE_PATH}`;
 export const SOCKET_URL = `http://${HOST}:${SOCKET_PORT}`;
 export const LOGIN_PATH = `${APP_BASE_PATH}/login`;
 
-// Token bisa tersimpan di localStorage (remember me) atau sessionStorage.
-export const getAuthToken = () => {
+export const getCsrfToken = () => {
   try {
-    return localStorage.getItem("token") || sessionStorage.getItem("token");
+    const cookie = document.cookie
+      .split(";")
+      .map((part) => part.trim())
+      .find((part) => part.startsWith("soc_csrf="));
+    return cookie ? decodeURIComponent(cookie.slice("soc_csrf=".length)) : "";
   } catch {
-    return null;
+    return "";
   }
 };
 const API = axios.create({
   baseURL: API_BASE_URL,
+  withCredentials: true,
   headers: {
     "Content-Type": "application/json",
   },
 });
 
-// Add request interceptor to include token
+// Add credentials and CSRF protection to API requests.
 API.interceptors.request.use(
   (config) => {
-    const token = getAuthToken();
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
+    const method = String(config.method || "get").toUpperCase();
+    if (!["GET", "HEAD", "OPTIONS"].includes(method)) {
+      const csrfToken = getCsrfToken();
+      if (csrfToken) config.headers["X-CSRF-Token"] = csrfToken;
     }
     return config;
   },

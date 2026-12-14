@@ -12,6 +12,11 @@
 import axios from "axios";
 import { randomUUID } from "node:crypto";
 import { listOnline } from "./presenceService.js";
+import {
+  getLocalDateTime,
+  isOutsideWorkingHours as isOutsideConfiguredHours,
+  readWorkingHoursConfig,
+} from "../utils/loginSchedule.js";
 
 const api = (token) => `https://api.telegram.org/bot${token}`;
 
@@ -19,9 +24,7 @@ function readConfig() {
   return {
     token: String(process.env.TELEGRAM_LOGIN_TOKEN || ""),
     adminChatId: String(process.env.TELEGRAM_LOGIN_CHAT_ID || ""),
-    tz: process.env.LOGIN_APPROVAL_TZ || "Asia/Jakarta",
-    startHour: Number(process.env.LOGIN_APPROVAL_START_HOUR ?? 19),
-    endHour: Number(process.env.LOGIN_APPROVAL_END_HOUR ?? 5),
+    ...readWorkingHoursConfig(),
     expiresMinutes: Number(
       process.env.LOGIN_APPROVAL_EXPIRES_MINUTES ||
         process.env.OTP_EXPIRES_MINUTES ||
@@ -37,42 +40,11 @@ export function isTelegramLoginConfigured() {
 
 // Outside configured working hours, weekends, or invalid schedules require approval.
 export function hourInZone(date = new Date(), tz = "Asia/Jakarta") {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: tz,
-    hour: "numeric",
-    hour12: false,
-  }).formatToParts(date);
-  const hour = Number(parts.find((p) => p.type === "hour")?.value);
-  // "24" bisa muncul untuk tengah malam pada sebagian ICU — anggap 0.
-  return Number.isFinite(hour) ? hour % 24 : new Date(date).getHours();
+  return getLocalDateTime(date, tz)?.hour ?? new Date(date).getHours();
 }
 
 export function isOutsideWorkingHours(date = new Date()) {
-  const { tz, startHour, endHour } = readConfig();
-  let weekday;
-  try {
-    weekday = new Intl.DateTimeFormat("en-US", { timeZone: tz, weekday: "short" }).format(date);
-  } catch {
-    return true;
-  }
-  if (weekday === "Sat" || weekday === "Sun") return true;
-
-  const hour = hourInZone(date, tz);
-  if (
-    !Number.isInteger(startHour) ||
-    !Number.isInteger(endHour) ||
-    startHour < 0 ||
-    startHour > 23 ||
-    endHour < 0 ||
-    endHour > 23 ||
-    startHour === endHour
-  ) {
-    return true;
-  }
-  // Jendela melewati tengah malam (mis. 19 -> 5): luar jam = >= 19 ATAU < 5.
-  if (startHour > endHour) return hour >= startHour || hour < endHour;
-  // Jendela normal (mis. 9 -> 17): luar jam = < 9 ATAU >= 17.
-  return hour < startHour || hour >= endHour;
+  return isOutsideConfiguredHours(date, readConfig());
 }
 
 // ── Penyimpanan request approval (memori + kedaluwarsa) ────────────
@@ -337,7 +309,7 @@ async function handleCommand(message) {
         `Halo! Saya bot approval login SOC UNDIP.\n\n` +
         `Chat ID Anda: <code>${chatId}</code>\n` +
         `Pasang nilai ini ke <code>TELEGRAM_LOGIN_CHAT_ID</code> di .env backend agar tombol Approve/Disapprove berfungsi.\n\n` +
-        `Login di luar jam kerja (19:00–05:00 WIB) akan meminta persetujuan Anda di sini.`,
+        `Login di luar jam kerja (07:30–16:30 WIB, Senin-Jumat) akan meminta persetujuan Anda di sini.`,
       parse_mode: "HTML",
     }).catch(() => {});
     return;

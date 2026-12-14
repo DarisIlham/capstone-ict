@@ -1,16 +1,16 @@
 import express from "express";
-import { register, requestLoginOtp, verifyLoginOtp, getLoginApprovalStatus, touchPresenceEndpoint, removePresenceEndpoint, logout, requestPasswordResetLink, verifyResetLinkToken, resetPasswordWithLink } from "../controllers/auth.controller.js";
+import { requestLoginOtp, verifyLoginOtp, getLoginApprovalStatus, touchPresenceEndpoint, removePresenceEndpoint, logout, requestPasswordResetLink, verifyResetLinkToken, resetPasswordWithLink } from "../controllers/auth.controller.js";
 import { verifyToken } from "../middleware/auth.middleware.js";
 import { authLimiter, otpRequestLimiter, passwordResetRequestLimiter, passwordResetVerifyLimiter } from "../middleware/rateLimiters.js";
 
 const router = express.Router();
 
-// Auth routes
-router.post("/register", authLimiter, register);
-
 // Login dengan OTP email (2 langkah)
 router.post("/login/request-otp", otpRequestLimiter, requestLoginOtp);
 router.post("/login/verify-otp", authLimiter, verifyLoginOtp);
+router.get("/session", verifyToken, (req, res) => {
+	res.json({ success: true, user: req.user, expiresAt: Number(req.authClaims.exp) * 1000 });
+});
 // Status persetujuan admin via Telegram (login di luar jam kerja)
 router.get("/login/approval/:id", getLoginApprovalStatus);
 router.post("/logout", verifyToken, logout);

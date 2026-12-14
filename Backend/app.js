@@ -37,6 +37,7 @@ app.disable("x-powered-by");
 app.use(helmet());
 app.use(
   cors({
+    credentials: true,
     origin(origin, callback) {
       if (!origin || CORS_ALLOWED_ORIGINS.includes(origin)) {
         return callback(null, true);

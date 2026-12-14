@@ -1,38 +1,12 @@
-import { createContext, useState, useEffect, useCallback, useRef } from "react";
+import { createContext, useState, useEffect, useCallback } from "react";
+import { API_BASE_URL } from "../config/Api";
 
-// Zona waktu acuan jam malam.
-const CURFEW_TZ_OFFSET_MINUTES = 7 * 60; // WIB = UTC+7 (tanpa DST)
-
-// Milidetik menuju 00:00 berikutnya di zona acuan.
-function msUntilMidnight() {
+function msUntilWibMidnight() {
   const now = Date.now();
-  const zoned = new Date(now + (CURFEW_TZ_OFFSET_MINUTES + new Date().getTimezoneOffset()) * 60000);
+  const zoned = new Date(now + (7 * 60 + new Date().getTimezoneOffset()) * 60000);
   const nextMidnight = new Date(zoned);
   nextMidnight.setHours(24, 0, 0, 0);
   return Math.max(1000, nextMidnight.getTime() - zoned.getTime());
-}
-
-// Awal hari WIB (00:00) yang sedang berjalan, dalam ms epoch.
-function wibDayStart(nowMs) {
-  const WIB = 7 * 3600 * 1000;
-  const DAY = 24 * 3600 * 1000;
-  return Math.floor((nowMs + WIB) / DAY) * DAY - WIB;
-}
-
-// Token dianggap hidup hanya bila diterbitkan setelah 00:00 WIB hari ini.
-// Memakai klaim loginAt (baru) atau iat bawaan JWT (token lama). Gagal baca
-// → serahkan ke backend (tidak diputus sepihak di sini).
-function tokenIssuedToday(token) {
-  try {
-    let b64 = String(token).split(".")[1] || "";
-    b64 = b64.replace(/-/g, "+").replace(/_/g, "/");
-    while (b64.length % 4) b64 += "=";
-    const payload = JSON.parse(atob(b64));
-    const at = Number(payload.loginAt || (payload.iat ? payload.iat * 1000 : NaN));
-    return Number.isFinite(at) && at >= wibDayStart(Date.now());
-  } catch {
-    return true;
-  }
 }
 
 const AuthContext = createContext();
@@ -42,73 +16,58 @@ export { AuthContext };
 export const AuthProvider = ({ children }) => {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [user, setUser] = useState(null);
+  const [sessionExpiresAt, setSessionExpiresAt] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  // Load auth state saat mount (localStorage = remember me, sessionStorage = sesi saja)
+  // Restore authentication from the HttpOnly session cookie.
   useEffect(() => {
-    const storages = [localStorage, sessionStorage];
-    let restored = false;
-
-    for (const storage of storages) {
-      try {
-        const token = storage.getItem("token");
-        const userData = storage.getItem("user");
-        if (token && userData) {
-          // Sesi kemarin (sebelum 00:00 WIB hari ini) langsung hangus saat
-          // web dibuka — tidak bisa "langsung login" lagi.
-          if (!tokenIssuedToday(token)) {
-            storage.removeItem("token");
-            storage.removeItem("user");
-            continue;
-          }
-          setIsAuthenticated(true);
-          setUser(JSON.parse(userData));
-          restored = true;
-          break;
-        }
-      } catch (error) {
-        console.error("Error parsing user data:", error);
-        try {
-          storage.removeItem("token");
-          storage.removeItem("user");
-        } catch {
-          // abaikan
-        }
-      }
-    }
-
-    if (!restored) {
-      setIsAuthenticated(false);
-      setUser(null);
-    }
-    setLoading(false);
-  }, []);
-
-  // remember = true → localStorage (tetap login), false → sessionStorage (hilang saat tab ditutup)
-  const login = (token, userData, remember = true) => {
-    const primary = remember ? localStorage : sessionStorage;
-    const secondary = remember ? sessionStorage : localStorage;
+    let active = true;
     try {
-      secondary.removeItem("token");
-      secondary.removeItem("user");
+      localStorage.removeItem("token");
+      sessionStorage.removeItem("token");
+      localStorage.removeItem("user");
+      sessionStorage.removeItem("user");
     } catch {
       // abaikan
     }
-    try {
-      primary.setItem("token", token);
-      primary.setItem("user", JSON.stringify(userData));
-    } catch (error) {
-      console.error("Failed to persist auth state:", error);
-      // Fallback ke memori agar login tetap bisa lanjut walau storage diblokir
+
+    const restoreSession = async () => {
       try {
-        secondary.setItem("token", token);
-        secondary.setItem("user", JSON.stringify(userData));
+        const response = await fetch(`${API_BASE_URL}/api/auth/session`, { credentials: "include" });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || !data.user) throw new Error("Session unavailable");
+        if (active) {
+          setIsAuthenticated(true);
+          setUser(data.user);
+          setSessionExpiresAt(Number(data.expiresAt) || null);
+        }
       } catch {
-        // abaikan
+        if (active) {
+          setIsAuthenticated(false);
+          setUser(null);
+          setSessionExpiresAt(null);
+        }
+      } finally {
+        if (active) setLoading(false);
       }
+    };
+
+    void restoreSession();
+    return () => { active = false; };
+  }, []);
+
+  const login = (userData, expiresAt) => {
+    try {
+      localStorage.removeItem("token");
+      sessionStorage.removeItem("token");
+      localStorage.removeItem("user");
+      sessionStorage.removeItem("user");
+    } catch {
+      // abaikan
     }
     setIsAuthenticated(true);
     setUser(userData);
+    setSessionExpiresAt(Number(expiresAt) || null);
   };
 
   const logout = useCallback(() => {
@@ -122,29 +81,16 @@ export const AuthProvider = ({ children }) => {
     }
     setIsAuthenticated(false);
     setUser(null);
+    setSessionExpiresAt(null);
   }, []);
 
-  // Auto-logout tepat 00:00 WIB: siapa pun yang masih login langsung keluar.
-  // Timer dihitung ulang setiap status auth berubah (mis. login 00:30 →
-  // timer berikutnya 24 jam lagi).
-  const midnightTimer = useRef(null);
   useEffect(() => {
-    if (midnightTimer.current) {
-      clearTimeout(midnightTimer.current);
-      midnightTimer.current = null;
-    }
     if (!isAuthenticated) return undefined;
-    midnightTimer.current = setTimeout(() => {
-      midnightTimer.current = null;
-      logout();
-    }, msUntilMidnight());
-    return () => {
-      if (midnightTimer.current) {
-        clearTimeout(midnightTimer.current);
-        midnightTimer.current = null;
-      }
-    };
-  }, [isAuthenticated, logout]);
+    const expiresIn = sessionExpiresAt ? sessionExpiresAt - Date.now() : Infinity;
+    const delay = Math.max(0, Math.min(expiresIn, msUntilWibMidnight()));
+    const timer = setTimeout(logout, delay);
+    return () => clearTimeout(timer);
+  }, [isAuthenticated, sessionExpiresAt, logout]);
 
   return (
     <AuthContext.Provider value={{ isAuthenticated, user, loading, login, logout }}>

@@ -1,27 +1,49 @@
 import jwt from "jsonwebtoken";
+import crypto from "node:crypto";
 import pool from "../config/pg.js";
 import { JWT_SECRET } from "../config/security.js";
 import { isTokenRevoked } from "../services/tokenRevocationService.js";
+import { clearAuthCookies, CSRF_COOKIE_NAME, SESSION_COOKIE_NAME } from "../utils/authCookies.js";
 
-// Awal hari WIB (00:00, UTC+7) untuk momen tertentu, dalam ms epoch.
 function wibDayStart(nowMs) {
   const WIB_OFFSET = 7 * 3600 * 1000;
   const DAY = 24 * 3600 * 1000;
   return Math.floor((nowMs + WIB_OFFSET) / DAY) * DAY - WIB_OFFSET;
 }
 
+function readCookie(req, name) {
+  const cookieHeader = req.headers.cookie;
+  if (!cookieHeader) return null;
+
+  for (const part of cookieHeader.split(";")) {
+    const separator = part.indexOf("=");
+    if (separator < 0 || part.slice(0, separator).trim() !== name) continue;
+    const value = part.slice(separator + 1).trim();
+    try {
+      return decodeURIComponent(value);
+    } catch {
+      return value;
+    }
+  }
+
+  return null;
+}
+
+function safeEqual(left, right) {
+  const leftBuffer = Buffer.from(String(left || ""));
+  const rightBuffer = Buffer.from(String(right || ""));
+  return leftBuffer.length === rightBuffer.length && crypto.timingSafeEqual(leftBuffer, rightBuffer);
+}
+
 export function createVerifyToken({ userPool = pool, secret = JWT_SECRET, checkTokenRevoked = isTokenRevoked } = {}) {
   return async (req, res, next) => {
     try {
-    // Get token from header
-    const authHeader = req.header("Authorization");
-    if (!authHeader || !authHeader.startsWith("Bearer ")) {
+    const token = readCookie(req, SESSION_COOKIE_NAME);
+    if (!token) {
       return res
         .status(401)
         .json({ message: "No token, authorization denied" });
     }
-
-    const token = authHeader.replace("Bearer ", "");
 
     // Verify token
     const decoded = jwt.verify(token, secret);
@@ -32,9 +54,20 @@ export function createVerifyToken({ userPool = pool, secret = JWT_SECRET, checkT
       return res.status(401).json({ message: "Token has been revoked" });
     }
 
-    // Curfew: sesi yang dimulai SEBELUM 00:00 WIB hari ini dianggap hangus.
-    // Token lama tanpa klaim loginAt tetap diterima (kompatibilitas).
+    if (!["GET", "HEAD", "OPTIONS"].includes(req.method)) {
+      const csrfCookie = readCookie(req, CSRF_COOKIE_NAME);
+      const csrfHeader = req.get("X-CSRF-Token");
+      if (
+        !decoded.csrfToken ||
+        !safeEqual(csrfCookie, decoded.csrfToken) ||
+        !safeEqual(csrfHeader, decoded.csrfToken)
+      ) {
+        return res.status(403).json({ message: "CSRF validation failed" });
+      }
+    }
+
     if (decoded.loginAt && Number(decoded.loginAt) < wibDayStart(Date.now())) {
+      clearAuthCookies(res);
       return res.status(401).json({ message: "Session expired at midnight, please login again" });
     }
 

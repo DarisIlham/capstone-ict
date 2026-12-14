@@ -1,6 +1,8 @@
 import jwt from "jsonwebtoken";
+import { randomBytes } from "node:crypto";
 import pool from "../config/pg.js";
 import { JWT_SECRET } from "../config/security.js";
+import { getSessionExpirationMs } from "../utils/loginSchedule.js";
 
 export function createAuthTokenService(database = pool, secret = JWT_SECRET) {
   async function issueLoginToken(userId, rememberMe) {
@@ -25,14 +27,24 @@ export function createAuthTokenService(database = pool, secret = JWT_SECRET) {
         };
       }
 
+      const issuedAt = Date.now();
+      const expiresAt = getSessionExpirationMs(new Date(issuedAt), rememberMe);
+      const csrfToken = randomBytes(32).toString("hex");
       const token = jwt.sign(
-        { userId: row.id, email: row.email, role: row.role || "user", loginAt: Date.now() },
+        {
+          userId: row.id,
+          email: row.email,
+          role: row.role || "user",
+          loginAt: issuedAt,
+          sessionExpiryPolicy: 1,
+          csrfToken,
+        },
         secret,
-        { expiresIn: rememberMe ? "7d" : "12h" }
+        { expiresIn: Math.max(1, Math.floor((expiresAt - issuedAt) / 1000)) }
       );
       await client.query("COMMIT");
       transactionStarted = false;
-      return { row, token };
+      return { row, token, csrfToken, expiresAt, rememberMe: rememberMe === true };
     } catch (error) {
       if (transactionStarted) {
         try {

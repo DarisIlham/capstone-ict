@@ -49,3 +49,9 @@ export const dataLimiter = createLimiter({
   max: numberEnv("RATE_LIMIT_DATA_MAX", 1000),
   message: "Too many requests. Please slow down.",
 });
+
+export const adminLimiter = createLimiter({
+  windowMs: numberEnv("RATE_LIMIT_ADMIN_WINDOW_MS", 60 * 1000),
+  max: numberEnv("RATE_LIMIT_ADMIN_MAX", 60),
+  message: "Too many admin requests. Please slow down.",
+});

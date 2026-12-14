@@ -9,7 +9,7 @@ import notificationRouter from "./routes/notificationRoutes.js";
 import { startLoginBotPolling } from "./services/telegramLoginService.js";
 import { startSuspiciousAlertWatcher } from "./services/suspiciousAlertWatcher.js";
 import { verifyToken, requireRole } from "./middleware/auth.middleware.js";
-import { dataLimiter } from "./middleware/rateLimiters.js";
+import { adminLimiter, dataLimiter } from "./middleware/rateLimiters.js";
 import { createIndexerHttpsAgent } from "./config/tls.js";
 import app from "./app.js";
 import { getAlertFeed } from "./services/alertFeedService.js";
@@ -23,10 +23,10 @@ import { listRecentAuditLogs } from "./services/auditLogService.js";
 app.use("/api/auth", authRouter);
 
 // User management routes (MongoDB, admin only)
-app.use("/api/users", userRouter);
+app.use("/api/users", adminLimiter, userRouter);
 
 // Notification routes (MongoDB, admin only)
-app.use("/api/notifications", notificationRouter);
+app.use("/api/notifications", adminLimiter, notificationRouter);
 
 const ENABLE_DB = process.env.ENABLE_DB !== "0";
 
