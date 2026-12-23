@@ -119,15 +119,18 @@ export default function Alert() {
       const feedResponse = await fetch(`${feedApiBase}/api/alerts/feed?${feedParams.toString()}`, {
         credentials: "include",
       });
-      const feedBody = await feedResponse.json();
-      if (!feedResponse.ok) throw new Error(feedBody?.message || `Alerts returned ${feedResponse.status}`);
-      if (feedBody?.success) {
+      if (feedResponse.status === 401) return;
+      const feedBody = await feedResponse.json().catch(() => null);
+      if (feedResponse.ok && feedBody?.success) {
         setAlerts(Array.isArray(feedBody.data) ? feedBody.data : []);
         setPagination(feedBody.pagination || { page: 1, limit: pageSize, total: 0, totalPages: 1 });
         setSeverityCounts(feedBody.severityCounts || { critical: 0, high: 0, medium: 0, low: 0 });
         setAgentOptions(Array.isArray(feedBody.agentOptions) ? feedBody.agentOptions : []);
         setUserOptions(Array.isArray(feedBody.userOptions) ? feedBody.userOptions : []);
-        setLoadError("");
+        const failedFeedSources = Array.isArray(feedBody.failedSources) ? feedBody.failedSources : [];
+        setLoadError(failedFeedSources.length > 0
+          ? `Some alert sources could not be loaded: ${failedFeedSources.join(", ")}.`
+          : "");
         return;
       }
 

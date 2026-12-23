@@ -4,6 +4,7 @@ import { listLinuxCommands } from "./linuxCommandService.js";
 import { listSuspiciousFileScans } from "./fileScanService.js";
 import { listPredictions } from "./mlService.js";
 import { listAlerts as listBotAlerts } from "./botDetectionService.js";
+import { SESSION_COOKIE_NAME } from "../utils/authCookies.js";
 
 const PAGE_CACHE_TTL_MS = Number(process.env.ALERT_FEED_CACHE_TTL_MS || 30_000);
 const PAGE_CACHE_MAX_ENTRIES = 4;
@@ -331,7 +332,7 @@ async function fetchFimRows(start, end, authToken) {
   for (;;) {
     const response = await axios.get(baseUrl, {
       params: { start, end, page, size, ...(cursor ? { search_after: JSON.stringify(cursor) } : {}) },
-      headers: { Authorization: `Bearer ${authToken}` },
+      headers: { Cookie: `${SESSION_COOKIE_NAME}=${authToken}` },
       timeout: 60_000,
     });
     const body = response?.data || {};
@@ -365,7 +366,8 @@ async function collectCursorSource(fetchPage, pageSize) {
 }
 
 async function buildSnapshot(start, end, authToken) {
-  const [attackData, fileData, fimData, mlData, botData] = await Promise.all([
+  const sourceNames = ["host monitoring", "file scanner", "file integrity monitoring", "ml predictions", "bot detection"];
+  const results = await Promise.allSettled([
     collectCursorSource(({ page, pageSize, cursor, pitId }) => listLinuxCommands({
       start, end, suspicious: "true", page, limit: pageSize, cursor: "1",
       ...(cursor ? { search_after: cursor } : {}), ...(pitId ? { pit_id: pitId } : {}),
@@ -381,6 +383,14 @@ async function buildSnapshot(start, end, authToken) {
     }), 1000),
     collectBotAlerts(start, end),
   ]);
+  const rows = results.map((result) => (result.status === "fulfilled" && Array.isArray(result.value) ? result.value : []));
+  const failedSources = results
+    .map((result, index) => (result.status === "rejected" ? sourceNames[index] : null))
+    .filter(Boolean);
+  if (failedSources.length > 0) {
+    console.warn("[alerts/feed] some sources failed:", failedSources.join(", "));
+  }
+  const [attackData, fileData, fimData, mlData, botData] = rows;
   const alerts = buildUnifiedAlerts({ attackData, fileData, fimData, mlData, botData, start, end });
   const severityCounts = { critical: 0, high: 0, medium: 0, low: 0 };
   for (const alert of alerts) severityCounts[alert.severity] = (severityCounts[alert.severity] || 0) + 1;
@@ -393,7 +403,7 @@ async function buildSnapshot(start, end, authToken) {
     }
     return Array.from(counts.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 10).map(([value]) => value);
   };
-  return { alerts, severityCounts, agentOptions: countOptions("agent"), userOptions: countOptions("user") };
+  return { alerts, severityCounts, agentOptions: countOptions("agent"), userOptions: countOptions("user"), failedSources };
 }
 
 async function getSnapshot(start, end, authToken) {
@@ -444,5 +454,6 @@ export async function getAlertFeed(query = {}, authToken) {
     severityCounts: snapshot.severityCounts,
     agentOptions: snapshot.agentOptions,
     userOptions: snapshot.userOptions,
+    failedSources: snapshot.failedSources,
   };
 }
