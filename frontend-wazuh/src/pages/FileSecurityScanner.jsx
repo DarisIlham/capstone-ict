@@ -700,7 +700,6 @@ const FileSecurityScanner = () => {
   const urlAgent = searchParams.get("agent");
   const urlFocus = searchParams.get("focus");
   const [selectedFile, setSelectedFile] = useState(null);
-  const [vtState, setVtState] = useState({ status: "idle", error: null, result: null, scanningHash: null });
   const [copiedText, setCopiedText] = useState(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [filterAgent, setFilterAgent] = useState(urlAgent || "all");
@@ -990,19 +989,6 @@ const FileSecurityScanner = () => {
   }, [stats, files, filteredFiles]);
 
   const copyToClipboard = (text, type) => { navigator.clipboard.writeText(text || "-"); setCopiedText(type); setTimeout(()=>setCopiedText(null),2000); };
-  useEffect(() => { setVtState({ status: "idle", error: null, result: null, scanningHash: null }); }, [selectedFile?.id]);
-  const runVirusTotalScan = async () => {
-    if (!selectedFile || selectedFile.sha256 === "-") return;
-    const scanHash = selectedFile.sha256;
-    setVtState({ status: "loading", error: null, result: null, scanningHash: scanHash });
-    try {
-      const response = await fetch(`${API_BASE_URL}/api/virustotal/report?hash=${encodeURIComponent(scanHash)}`);
-      const payload = await response.json().catch(()=>({}));
-      if (!payload.success) { setVtState({ status: "error", error: payload.message || `Scan gagal (HTTP ${response.status})`, result: null, scanningHash: scanHash }); return; }
-      setVtState({ status: "done", error: null, result: payload.data, scanningHash: scanHash });
-    } catch (error) { setVtState({ status: "error", error: error.message || "Gagal menghubungi backend", result: null, scanningHash: scanHash }); }
-  };
-  const getVirusTotalLink = (sha256) => `https://www.virustotal.com/gui/file/${sha256}`;
   const handleRangeChange = (nextRange) => { setPage(1); setSelectedTimelinePoint(null); setFilterMode("range"); setRangeKey(nextRange); };
   const focusFilesTable = useCallback(() => {
     const el = filesTableRef.current;
@@ -1387,7 +1373,6 @@ const FileSecurityScanner = () => {
                     <div className="fss-hash-row flex items-center gap-2 bg-slate-800/50 rounded p-2">
                       <code className="text-[11px] text-slate-300 font-mono flex-1 break-all">{selectedFile.sha256}</code>
                       <button onClick={()=>copyToClipboard(selectedFile.sha256, "sha256")} className={`p-1.5 rounded transition-colors ${copiedText === "sha256" ? "bg-green-500/30 text-green-300" : "bg-slate-600/30 text-slate-400 hover:bg-slate-600"}`}><Copy className="h-3.5 w-3.5" /></button>
-                      {selectedFile.sha256 !== "-" && (<a href={getVirusTotalLink(selectedFile.sha256)} target="_blank" rel="noopener noreferrer" className="p-1.5 rounded bg-slate-600/30 text-slate-400 hover:text-sky-400 transition-colors"><ExternalLink className="h-3.5 w-3.5" /></a>)}
                     </div>
                   </div>
                 </div>
@@ -1403,23 +1388,9 @@ const FileSecurityScanner = () => {
               {selectedFile.matchedSources.length > 0 && (<div><h3 className="text-xs md:text-sm font-semibold text-slate-200 mb-3">Matched Sources ({selectedFile.matchedSources.length})</h3><div className="space-y-2">{selectedFile.matchedSources.map((source, idx) => (<div key={`${source}-${idx}`} className="bg-slate-700/30 rounded-lg p-2 border border-slate-700"><p className="text-xs text-slate-300 font-mono break-all">{typeof source === "object" ? JSON.stringify(source) : source}</p></div>))}</div></div>)}
               <div>
                 <h3 className="text-xs md:text-sm font-semibold text-slate-200 mb-3">Recommended Actions</h3>
-                <div className="fss-recommended-actions grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <button onClick={runVirusTotalScan} disabled={selectedFile.sha256 === "-" || vtState.status === "loading"} className="px-3 py-2 bg-sky-600 hover:bg-sky-700 rounded-lg text-xs font-medium text-white transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"><ExternalLink className="h-3.5 w-3.5" />{vtState.status === "loading" ? "Scanning..." : "Scan with VirusTotal"}</button>
+                <div className="fss-recommended-actions grid grid-cols-1 gap-2">
                   <button onClick={()=>copyToClipboard(JSON.stringify(selectedFile, null, 2), "export")} className={`px-3 py-2 rounded-lg text-xs font-medium transition-colors flex items-center justify-center gap-2 ${copiedText === "export" ? "bg-green-600/30 text-green-300" : "bg-slate-700 hover:bg-slate-600"}`}><Copy className="h-3.5 w-3.5" /> {copiedText === "export" ? "Copied!" : "Copy JSON"}</button>
                 </div>
-                {vtState.status === "loading" && (<div className="mt-3 rounded-lg border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-[11px] text-sky-300">Checking hash {vtState.scanningHash} on VirusTotal...</div>)}
-                {vtState.error && (<div className="mt-3 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-[11px] text-red-300">{vtState.error}</div>)}
-                {vtState.status === "done" && vtState.result && (
-                  <div className="mt-3 rounded-lg border border-slate-700 bg-slate-800/60 p-3">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${vtState.result.stats.malicious > 0 ? "border-red-500/40 bg-red-500/10 text-red-300" : vtState.result.stats.suspicious > 0 ? "border-amber-500/40 bg-amber-500/10 text-amber-300" : "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"}`}>{vtState.result.stats.malicious}/{vtState.result.stats.total} malicious</span>
-                      {vtState.result.threatLabel && (<span className="text-[11px] text-slate-300 truncate">Threat: {vtState.result.threatLabel}</span>)}
-                    </div>
-                    <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[10px] text-slate-400"><span>Suspicious: {vtState.result.stats.suspicious}</span><span>Harmless: {vtState.result.stats.harmless}</span><span>Undetected: {vtState.result.stats.undetected}</span><span>Engine count: {vtState.result.stats.total}</span></div>
-                    {vtState.result.analyzedAt && (<div className="mt-1 text-[10px] text-slate-500">Last analyzed: {formatTime(new Date(vtState.result.analyzedAt * 1000).toISOString())}</div>)}
-                    <a href={vtState.result.reportUrl} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex items-center gap-1 text-[10px] text-sky-400 hover:text-sky-300 transition-colors"><ExternalLink className="h-3 w-3" /> Open full VirusTotal report</a>
-                  </div>
-                )}
               </div>
             </div>
             <div className="sticky bottom-0 bg-slate-800 border-t border-slate-700 px-4 py-3 flex justify-end gap-3"><button onClick={()=>setSelectedFile(null)} className="px-4 py-2 bg-slate-700 text-slate-200 rounded-lg hover:bg-slate-600 transition-colors text-xs font-medium">Close</button></div>
